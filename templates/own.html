@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Mənim qiymətlərim · Qiymətgəz{% endblock %}
+{% block content %}
+<section class="intro">
+  <h1>Mənim qiymətlərim</h1>
+  <p class="lead">Öz marketinizin siyahısını yükləyin: sayt hər məhsulu rəqiblərdə tapıb qiyməti müqayisə edir.</p>
+</section>
+
+<section class="own-up">
+  <form method="post" enctype="multipart/form-data" action="{{ url_for('own_page') }}" id="upform">
+    <div class="up-row">
+      <label class="filebox">
+        <input type="file" name="file" accept=".xlsx,.xlsm,.csv,.txt" required>
+      </label>
+      <label>Uyğunluq həssaslığı
+        <select name="sens">
+          <option value="strict" {{ 'selected' if sens_key == 'strict' }}>Sərt (yalnız çox oxşar adlar)</option>
+          <option value="normal" {{ 'selected' if not sens_key or sens_key == 'normal' }}>Normal</option>
+          <option value="wide" {{ 'selected' if sens_key == 'wide' }}>Geniş (qısa adları da tapır, nəticəni yoxlayın)</option>
+        </select>
+      </label>
+      <button type="submit">Müqayisə et</button>
+      <button type="submit" name="format" value="xlsx" class="ghost">Excel kimi yüklə</button>
+    </div>
+    <p class="hint">
+      Sütunlar: <b>Məhsulun adı</b>, <b>Satış qiyməti</b> (mütləq), <b>Barkod</b>, <b>Kod</b>, <b>Alış qiyməti</b> (ixtiyari: marja hesablayır).
+      Adda qramaj yazın (<i>450 qr, 1 kq, 1 L</i>), uyğunlaşdırma ad + qramaja görədir.
+      <a href="{{ url_for('own_template') }}">Nümunə şablonu yüklə (.xlsx)</a>
+    </p>
+    <p class="hint priv">🔒 Faylınız serverdə saxlanmır: yalnız bu müqayisə üçün oxunur.
+      {% if not protected %}Bu səhifə parolsuzdur. Render-də <code>UPLOAD_PASSWORD</code> təyin etsəniz giriş parolla qorunar.{% endif %}</p>
+  </form>
+  {% if error %}<div class="err" role="alert">{{ error }}</div>{% endif %}
+</section>
+
+{% if results is defined %}
+<section class="own-res">
+  <div class="stats">
+    <button class="stat all" data-f="all"><b>{{ summary.total }}</b><span>Cəmi</span></button>
+    <button class="stat bad" data-f="baha"><b>{{ summary.baha }}</b><span>Biz baha</span></button>
+    <button class="stat good" data-f="ucuz"><b>{{ summary.ucuz }}</b><span>Biz ucuz</span></button>
+    <button class="stat eq" data-f="beraber"><b>{{ summary.beraber }}</b><span>Bərabər</span></button>
+    <button class="stat no" data-f="yox"><b>{{ summary.yox }}</b><span>Tapılmadı</span></button>
+  </div>
+  <p class="sub res-note">
+    {{ summary.matched }} / {{ summary.total }} məhsul rəqiblərdə tapıldı.
+    {% if summary.baha %}Baha olanlarda orta fərq <b>+{{ summary.avg_pct_baha }}%</b>.{% endif %}
+    {% if summary.loss %}<b class="warn-t">{{ summary.loss }} məhsulda rəqib qiyməti alış qiymətinizdən aşağıdır.</b>{% endif %}
+    {% if info.no_price or info.no_id %}Buraxılan sətir: {{ info.no_price }} qiymətsiz, {{ info.no_id }} adsız/barkodsuz.{% endif %}
+    {% if info.truncated %}<b class="warn-t">Fayl 30 000 sətirdən böyükdür, qalanı oxunmadı.</b>{% endif %}
+    Rəqib datası: {{ d.updated|dt }}.
+  </p>
+  <div class="res-tools">
+    <input type="search" id="rq" placeholder="Siyahıda axtar: ad, barkod, kod…" aria-label="Siyahıda axtar">
+    {% if xlsx_b64 %}<a href="#" id="dl" class="btn" data-b64="{{ xlsx_b64 }}" data-name="muqayise.xlsx">Nəticəni Excel kimi yüklə</a>
+    {% else %}<span class="sub">Siyahı böyükdür: bütün nəticəni almaq üçün yuxarıda faylı seçib <b>“Excel kimi yüklə”</b> düyməsini basın.</span>{% endif %}
+  </div>
+  {% if shown < summary.total %}<p class="sub">Ekranda ilk {{ shown }} sətir göstərilir, hamısı Excel-dədir.</p>{% endif %}
+
+  <div class="res-wrap">
+  <table class="res" id="restable">
+    <thead><tr>
+      <th>Məhsul</th><th data-sort="num">Bizim qiymət</th>
+      {% for mk, mname in markets %}<th>{{ mname }}</th>{% endfor %}
+      <th data-sort="num">Fərq</th><th>Status</th><th>Uyğunluq</th>
+    </tr></thead>
+    <tbody id="rows">
+    {% for r in results %}
+      <tr data-s="{{ r.status }}" data-q="{{ r.q }}">
+        <td class="nm"><strong>{{ r.name or r.barcode }}</strong>
+          <div class="sub">{% if r.barcode %}{{ r.barcode }}{% endif %}{% if r.barcode and r.code %} · {% endif %}{{ r.code }}</div></td>
+        <td class="num" data-v="{{ r.price }}"><b>{{ r.price|money }} ₼</b>
+          {% if r.margin_now is not none %}<div class="sub">marja {{ r.margin_now }}%</div>{% endif %}</td>
+        {% for mk, mname in markets %}
+          {% set m = r.m.get(mk) %}
+          <td class="mc {{ 'low' if m and r.best_market == mk and r.status != 'yox' }}">
+            {% if m %}
+              <a href="{{ m.url }}" target="_blank" rel="noopener nofollow" title="{{ m.name }}"><b>{{ m.price|money }} ₼</b></a>
+              <div class="sub">{% if m.price < r.price %}bizdən {{ (r.price - m.price)|money }} ₼ ucuz
+                {% elif m.price > r.price %}bizdən {{ (m.price - r.price)|money }} ₼ baha{% else %}eyni qiymət{% endif %}</div>
+              <div class="sub mn" title="{{ m.name }}">{{ m.name }}{% if m.amb %} ⚠{% endif %}</div>
+            {% else %}<span class="sub">-</span>{% endif %}
+          </td>
+        {% endfor %}
+        <td class="num" data-v="{{ r.diff if r.diff is not none else '' }}">
+          {% if r.diff is not none %}<b class="{{ 'd-up' if r.diff > 0 else 'd-ok' if r.diff < 0 else '' }}">{{ '+' if r.diff > 0 }}{{ r.diff|money }} ₼</b>
+            <div class="sub">{{ '+' if r.pct > 0 }}{{ r.pct }}%</div>
+            {% if r.margin_best is not none %}<div class="sub {{ 'warn-t' if r.margin_best < 0 }}">rəqib qiyməti ilə marja {{ r.margin_best }}%</div>{% endif %}
+          {% else %}-{% endif %}</td>
+        <td><span class="st st-{{ r.status }}">{{ {'baha': 'Biz baha', 'ucuz': 'Biz ucuz', 'beraber': 'Bərabər', 'yox': 'Tapılmadı'}[r.status] }}</span></td>
+        <td><span class="sub">{{ r.conf }}</span></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="sub">“Aşağı/Orta” uyğunluqları ad üzrə yoxlayın (siyahıda rəqib məhsulunun adı görünür). ⚠ = eyni oxşarlıqda bir neçə namizəd var.</p>
+</section>
+<script>
+(function () {
+  var rows = Array.prototype.slice.call(document.querySelectorAll('#rows tr')), st = 'all', q = '';
+  var map = {'ə':'e','ı':'i','ö':'o','ü':'u','ş':'s','ç':'c','ğ':'g','İ':'i'};
+  function fold(s) { return s.toLowerCase().replace(/[əıöüşçğİ]/g, function (c) { return map[c] || c; }); }
+  function apply() {
+    rows.forEach(function (r) { r.hidden = !((st === 'all' || r.dataset.s === st) && (!q || r.dataset.q.indexOf(q) > -1)); });
+    document.querySelectorAll('.stat').forEach(function (b) { b.classList.toggle('on', b.dataset.f === st); });
+  }
+  document.querySelectorAll('.stat').forEach(function (b) { b.addEventListener('click', function () { st = b.dataset.f; apply(); }); });
+  document.getElementById('rq').addEventListener('input', function (e) { q = fold(e.target.value.trim()); apply(); });
+  document.querySelectorAll('th[data-sort]').forEach(function (th, i) {
+    var asc = true;
+    th.addEventListener('click', function () {
+      var col = th.cellIndex, body = document.getElementById('rows');
+      rows.sort(function (a, b) {
+        var x = parseFloat(a.cells[col].dataset.v), y = parseFloat(b.cells[col].dataset.v);
+        x = isNaN(x) ? -Infinity : x; y = isNaN(y) ? -Infinity : y; return asc ? x - y : y - x;
+      });
+      asc = !asc; rows.forEach(function (r) { body.appendChild(r); });
+    });
+  });
+  var dl = document.getElementById('dl');
+  if (dl) dl.addEventListener('click', function (e) {
+    e.preventDefault();
+    var bin = atob(dl.dataset.b64), arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([arr], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    a.download = dl.dataset.name; document.body.appendChild(a); a.click(); a.remove();
+  });
+  apply();
+})();
+</script>
+{% endif %}
+{% endblock %}
